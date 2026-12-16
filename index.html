@@ -323,12 +323,11 @@ const defaultState = {
   folders: ['General', 'HR', 'Finance', 'Legal'],
   notifications: [],
   settings: {
-    maxFileSizeMB: 25,
+    maxFileSizeMB: 2,
     allowedTypes: ['pdf', 'docx', 'txt'],
     userName: 'Alex Kim',
     userEmail: 'alex@company.com',
     theme: 'light',
-    twoFactor: true
   },
   usage: { questionsAsked: 0, documentsProcessed: 0, storageUsedMB: 0 }
 };
@@ -357,11 +356,11 @@ function loadState() {
 }
 
 function saveState() {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  } catch (e) {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); return true; }
+  catch (e) {
     console.error('Failed to save state:', e);
-    showToast('Storage limit reached. Consider deleting old documents.', 'warning');
+    showToast('Browser storage is full. Delete older documents before continuing.', 'warning');
+    return false;
   }
 }
 
@@ -564,20 +563,24 @@ async function extractTextFromFile(file) {
   const ext = file.name.split('.').pop().toLowerCase();
   if (ext === 'txt') return await file.text();
   if (ext === 'pdf') {
+    if (!window.pdfjsLib || typeof window.pdfjsLib.getDocument !== 'function') throw new Error('PDF reader failed to load. Refresh and try again.');
     const buf = await file.arrayBuffer();
     const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
     let full = '';
     const pages = [];
+    let offset = 0;
     for (let i = 1; i <= pdf.numPages; i++) {
       const page = await pdf.getPage(i);
       const content = await page.getTextContent();
       const text = content.items.map(it => it.str).join(' ');
-      pages.push({ page: i, text });
+      pages.push({ page: i, text, start: offset, end: offset + text.length });
       full += text + '\n\n';
+      offset = full.length;
     }
     return { text: full, pages };
   }
   if (ext === 'docx') {
+    if (!window.mammoth || typeof window.mammoth.extractRawText !== 'function') throw new Error('Word reader failed to load. Refresh and try again.');
     const buf = await file.arrayBuffer();
     const result = await mammoth.extractRawText({ arrayBuffer: buf });
     return result.value;
@@ -585,13 +588,30 @@ async function extractTextFromFile(file) {
   throw new Error('Unsupported file type');
 }
 
-function fileToDataUrl(file) {
+const FILE_DB_NAME = 'documind_files_v1';
+const FILE_DB_STORE = 'files';
+function openFileDatabase() {
   return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = () => reject(new Error('Failed to read file'));
-    reader.readAsDataURL(file);
+    if (!('indexedDB' in window)) return reject(new Error('IndexedDB is unavailable'));
+    const request = indexedDB.open(FILE_DB_NAME, 1);
+    request.onupgradeneeded = () => { if (!request.result.objectStoreNames.contains(FILE_DB_STORE)) request.result.createObjectStore(FILE_DB_STORE); };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error('Could not open file storage'));
   });
+}
+async function storeOriginalFile(id, file) {
+  const db = await openFileDatabase();
+  try { await new Promise((resolve,reject) => {
+    const tx=db.transaction(FILE_DB_STORE,'readwrite'); tx.objectStore(FILE_DB_STORE).put(file,id);
+    tx.oncomplete=resolve; tx.onerror=()=>reject(tx.error); tx.onabort=()=>reject(tx.error);
+  }); } finally { db.close(); }
+}
+async function getOriginalFile(id) {
+  const db=await openFileDatabase();
+  try { return await new Promise((resolve,reject)=>{
+    const req=db.transaction(FILE_DB_STORE,'readonly').objectStore(FILE_DB_STORE).get(id);
+    req.onsuccess=()=>resolve(req.result||null); req.onerror=()=>reject(req.error);
+  }); } finally { db.close(); }
 }
 
 // ----- Chunking & Retrieval
@@ -606,11 +626,9 @@ function chunkText(text, docId, docName, pages) {
     if (slice.length > 50) {
       let page = 1;
       if (pages && pages.length) {
-        let acc = 0;
-        for (const p of pages) {
-          acc += p.text.length;
-          if (i < acc) { page = p.page; break; }
-        }
+        const chunkEnd = Math.min(end, text.length);
+        const match = pages.find(p => i < p.end && chunkEnd > p.start);
+        if (match) page = match.page;
       }
       chunks.push({ id: `${docId}_${chunks.length}`, text: slice, docId, docName, page });
     }
@@ -1002,11 +1020,11 @@ async function handleFiles(files) {
       pushNotification('Upload failed', `"${file.name}" is not a supported format`, 'error');
       continue;
     }
-    if (file.size > maxMB * 1024 * 1024) {
+    if (file.size > Math.min(maxMB, 2) * 1024 * 1024) {
       bar.style.width = '100%'; bar.style.background = '#EF4444';
       status.textContent = 'Too large'; status.className = 'upload-status text-xs text-red-600 font-medium';
-      showToast(`"${file.name}" exceeds ${maxMB}MB limit`, 'error');
-      pushNotification('Upload failed', `"${file.name}" exceeds the ${maxMB}MB file size limit`, 'error');
+      showToast(`"${file.name}" exceeds the 2MB browser prototype limit`, 'error');
+      pushNotification('Upload failed', `"${file.name}" exceeds the 2MB browser prototype limit`, 'error');
       continue;
     }
 
@@ -1020,21 +1038,20 @@ async function handleFiles(files) {
       status: 'processing',
       chunks: [],
       pages: [],
-      dataUrl: null
+      dataUrl: null,
+      fileStored: false
     };
     state.documents.unshift(doc);
-    saveState();
+    if (!saveState()) {
+      state.documents = state.documents.filter(item => item.id !== doc.id);
+      status.textContent = 'Storage full'; status.className = 'upload-status text-xs text-red-600 font-medium';
+      continue;
+    }
 
     try {
-      bar.style.width = '20%'; status.textContent = 'Reading...';
-
-      try {
-        const dataUrl = await fileToDataUrl(file);
-        doc.dataUrl = dataUrl;
-        saveState();
-      } catch (e) {
-        console.warn('Could not store file data for download:', e);
-      }
+      bar.style.width = '20%'; status.textContent = 'Saving original...';
+      try { await storeOriginalFile(doc.id, file); doc.fileStored = true; }
+      catch (storageError) { console.warn('Original file not saved:', storageError); }
 
       bar.style.width = '40%'; status.textContent = 'Extracting...';
       const result = await extractTextFromFile(file);
@@ -1053,7 +1070,7 @@ async function handleFiles(files) {
       bar.style.width = '100%'; bar.style.background = '#10B981';
       status.textContent = 'Ready'; status.className = 'upload-status text-xs text-green-600 font-medium';
       state.usage.documentsProcessed++;
-      saveState();
+      if (!saveState()) throw new Error('Processed, but could not save in browser storage. Delete older documents and retry.');
       showToast(`"${file.name}" processed successfully`, 'success');
       pushNotification('Document processed', `"${file.name}" is ready to use (${doc.chunks.length} chunks indexed)`, 'success');
       updateBadges();
@@ -1212,6 +1229,16 @@ function downloadDocument(id) {
   const doc = state.documents.find(d => d.id === id);
   if (!doc) return;
 
+  if (doc.fileStored) {
+    getOriginalFile(id).then(file => {
+      if (!file) throw new Error('Original file is missing from browser storage');
+      const url = URL.createObjectURL(file);
+      const a = document.createElement('a'); a.href = url; a.download = doc.name;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }).catch(err => showToast(err.message, 'error'));
+    return;
+  }
   if (doc.dataUrl) {
     try {
       const arr = doc.dataUrl.split(',');
@@ -1782,7 +1809,7 @@ function renderSettings() {
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label class="text-xs font-semibold text-slate-700 uppercase tracking-wide">Max File Size (MB)</label>
-              <input id="set-maxsize" type="number" min="1" max="100" value="${s.maxFileSizeMB}" class="mt-2 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm outline-none focus:border-blue-500"/>
+              <input id="set-maxsize" type="number" min="1" max="100" value="${Math.min(s.maxFileSizeMB, 2)}" class="mt-2 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm outline-none focus:border-blue-500" max="2"/>
             </div>
             <div>
               <label class="text-xs font-semibold text-slate-700 uppercase tracking-wide">Allowed File Types</label>
@@ -1829,7 +1856,7 @@ function renderSettings() {
           <p class="text-sm text-slate-500 mb-4">These actions are irreversible.</p>
           <div class="flex flex-wrap gap-3">
             <button id="clear-all-data" class="px-4 py-2 bg-red-50 text-red-600 border border-red-200 rounded-lg text-sm font-semibold hover:bg-red-100">Clear All Data</button>
-            <button id="delete-account" class="px-4 py-2 bg-red-600 text-white rounded-lg text-sm font-semibold hover:bg-red-700">Delete Account</button>
+            <button id="delete-account" class="px-4 py-2 bg-red-600 text-white rounded-lg text-sm font-semibold hover:bg-red-700">Reset Local App</button>
           </div>
         </section>
       </div>
@@ -1839,14 +1866,13 @@ function renderSettings() {
   document.getElementById('save-account').addEventListener('click', () => {
     state.settings.userName = document.getElementById('set-name').value.trim() || state.settings.userName;
     state.settings.userEmail = document.getElementById('set-email').value.trim() || state.settings.userEmail;
-    state.settings.twoFactor = document.getElementById('set-2fa').checked;
     saveState();
     updateBadges();
     showToast('Account settings saved', 'success');
     pushNotification('Settings updated', 'Your account information has been saved', 'success');
   });
   document.getElementById('save-upload').addEventListener('click', () => {
-    state.settings.maxFileSizeMB = parseInt(document.getElementById('set-maxsize').value) || 25;
+    state.settings.maxFileSizeMB = Math.min(2, Math.max(1, parseInt(document.getElementById('set-maxsize').value, 10) || 2));
     state.settings.allowedTypes = Array.from(document.querySelectorAll('.type-cb:checked')).map(cb => cb.value);
     if (!state.settings.allowedTypes.length) { showToast('At least one file type must be allowed', 'error'); return; }
     saveState();
@@ -1863,7 +1889,7 @@ function renderSettings() {
     showToast('All data cleared', 'success');
   });
   document.getElementById('delete-account').addEventListener('click', () => {
-    if (!confirm('Delete account and all data? This cannot be undone.')) return;
+    if (!confirm('Reset this browser prototype and remove its locally stored data? This cannot be undone.')) return;
     localStorage.removeItem(STORAGE_KEY);
     location.reload();
   });
