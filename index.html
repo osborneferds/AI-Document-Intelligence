@@ -796,10 +796,10 @@ function renderDashboard() {
           <div class="flex-1">
             <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 text-white/90 text-xs font-medium mb-4">
               <span class="w-2 h-2 rounded-full bg-green-400 pulse-ring"></span>
-              AI Engine Online
+              Local Prototype
             </div>
             <h2 class="text-3xl lg:text-4xl font-bold text-white mb-3">Welcome to AI Document Intelligence</h2>
-            <p class="text-slate-300 text-base max-w-xl mb-6">Upload your documents, create specialized AI assistants, and get accurate answers grounded strictly in your knowledge base — with full citations.</p>
+            <p class="text-slate-300 text-base max-w-xl mb-6">Upload documents, organize knowledge, and test document search. This prototype currently uses local browser storage and keyword-based retrieval; live AI and cloud security are not connected yet.</p>
             <div class="flex flex-wrap gap-3">
               <button id="hero-upload-btn" class="px-5 py-2.5 bg-white text-slate-900 rounded-lg font-semibold text-sm hover:bg-slate-100 transition flex items-center gap-2">
                 <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>
@@ -1498,7 +1498,7 @@ function renderChat() {
           <div class="h-full flex flex-col items-center justify-center text-center py-12">
             <div class="w-16 h-16 rounded-2xl flex items-center justify-center text-3xl mb-4" style="background: ${currentAssistant.color}20;">${currentAssistant.icon}</div>
             <h3 class="text-lg font-semibold text-slate-900 mb-2">Chat with ${escapeHtml(currentAssistant.name)}</h3>
-            <p class="text-sm text-slate-500 max-w-md mb-6">${escapeHtml(currentAssistant.description || '')}. Answers are grounded strictly in your uploaded documents.</p>
+            <p class="text-sm text-slate-500 max-w-md mb-6">${escapeHtml(currentAssistant.description || '')}. Prototype mode: answers are generated from local keyword search, not a connected generative AI model.</p>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-2 max-w-lg w-full" id="suggestion-grid">
             </div>
           </div>
@@ -1514,7 +1514,7 @@ function renderChat() {
               Send
             </button>
           </div>
-          <p class="text-xs text-slate-400 mt-2 text-center">Answers are grounded strictly in your uploaded documents.</p>
+          <p class="text-xs text-slate-400 mt-2 text-center">Prototype mode: answers are generated from local keyword search, not a connected generative AI model.</p>
         </div>
       </div>
     </div>
@@ -1900,11 +1900,11 @@ function renderHelp() {
   const container = document.getElementById('view-container');
   const faqs = [
     { q: 'How do I upload documents?', a: 'Go to the Dashboard or My Documents page and use the drag-and-drop zone or click "Browse Files". Supported formats: PDF, DOCX, and TXT.' },
-    { q: 'How accurate are the AI answers?', a: 'Our AI answers are grounded strictly in your uploaded documents. If the answer is not in your documents, it will tell you so — it never fabricates information.' },
-    { q: 'Are my documents private?', a: 'Yes. All documents are encrypted, tenant-isolated, and only accessible to you.' },
+    { q: 'How accurate are the answers?', a: 'This prototype uses local keyword matching and sentence extraction. It is not connected to a generative AI model, and results should be checked against the source document.' },
+    { q: 'Are my documents private?', a: 'This prototype stores data in this browser using localStorage. It does not currently provide server-side authentication, tenant isolation, or a managed private document store. Do not upload confidential documents.' },
     { q: 'What are AI Assistants?', a: 'Assistants are specialized AI configurations for different document sets. You can create an HR Assistant, IT Support, Legal, etc.' },
     { q: 'Can I export conversations?', a: 'Yes. In the chat view, click the export button to download the conversation as a Markdown file with all citations included.' },
-    { q: 'What happens if I delete a document?', a: 'The document, its embeddings, and all citations referencing it are securely deleted.' },
+    { q: 'What happens if I delete a document?', a: 'The document record and its locally stored content are removed from this browser. There is no cloud storage or embedding service connected in this prototype.' },
     { q: 'Is there a file size limit?', a: 'You can configure the maximum file size in Settings. The default is 25 MB per file.' },
     { q: 'How do I switch themes?', a: 'Click the theme toggle in the top-right of the header, or go to Settings → Appearance.' },
     { q: 'Can I download my uploaded files?', a: 'Yes. Click the download icon on any document card. Files uploaded in this session can be downloaded in their original format.' }
@@ -2076,7 +2076,7 @@ updateNotifBadge();
 
 // Welcome notification on first load
 if (!state.notifications.some(n => n.title === 'Welcome to DocuMind AI')) {
-  pushNotification('Welcome to DocuMind AI', 'Upload documents and start asking questions. Your data stays private.', 'info');
+  pushNotification('Welcome to DocuMind AI', 'Prototype mode: files and settings are stored in this browser. Do not upload confidential documents.', 'warning');
 }
 </script>
 </body>
